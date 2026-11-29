@@ -232,3 +232,35 @@ func TestStatsTextShowsWeeklyPeaks(t *testing.T) {
 		t.Fatalf("out = %s", out)
 	}
 }
+
+// R206: one window's peak is the avg 7d peak already, so no peaks line.
+func TestStatsTextHidesASingleWeeklyPeak(t *testing.T) {
+	var b bytes.Buffer
+	f := func(v float64) *float64 { return &v }
+	rep := usagestats.Report{
+		Since: statsNow0.AddDate(0, 0, -20), Until: statsNow0, By: "day",
+		ByModel: map[string]usagestats.Tok{}, Thresholds: map[string]float64{},
+		Accounts: []usagestats.AccountRow{{Name: "B", Tier: "ultra", Units: 20, AvgPeak: f(32),
+			Weeks: []usagestats.Week{{PeakPct: 32}}}},
+	}
+	renderStatsText(&b, rep, nil, statsNow0)
+	if out := b.String(); strings.Contains(out, "weekly peak %") || !strings.Contains(out, "32%") {
+		t.Fatalf("out = %s", out)
+	}
+}
+
+// R207: the accounts table shows the unused share and its dollars.
+func TestStatsTextShowsUnused(t *testing.T) {
+	var b bytes.Buffer
+	f := func(v float64) *float64 { return &v }
+	rep := usagestats.Report{
+		Since: statsNow0.AddDate(0, 0, -20), Until: statsNow0, By: "day",
+		ByModel: map[string]usagestats.Tok{}, Thresholds: map[string]float64{},
+		Accounts: []usagestats.AccountRow{{Name: "B", Tier: "max20x", Units: 20, AvgPeak: f(32), AvgUnusedPct: f(68), UnusedUSD: f(31.27)}},
+	}
+	renderStatsText(&b, rep, nil, statsNow0)
+	out := b.String()
+	if !strings.Contains(out, "avg unused") || !strings.Contains(out, "$ unused") || !strings.Contains(out, "68%") || !strings.Contains(out, "$31.27") {
+		t.Fatalf("out = %s", out)
+	}
+}

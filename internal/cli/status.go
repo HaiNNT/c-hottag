@@ -1391,6 +1391,17 @@ func (c *statusSink) setDaemon(port int, routeDrift, zeroIDs, drops, notifyError
 	c.queueLocked()
 }
 
+// setLastDrift stamps the last counted route-drift request (F302), and
+// queues a write only when it changed.
+func (c *statusSink) setLastDrift(method, path, account string, at time.Time) {
+	n := &status.DriftNote{Method: method, Path: path, Account: account, At: at.UTC()}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.file.SetLastDrift(n) {
+		c.queueLocked()
+	}
+}
+
 // setHomeLoginRefused stamps (or clears, with the zero time) the start of the
 // open episode in which Claude Code's own login was refused (R183), and queues
 // a write only when it changed.

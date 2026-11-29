@@ -309,6 +309,11 @@ func Run(args []string, home string, env []string, version string, stdout, stder
 	// this variable's.
 	shellProxy := envGet(env, "HTTPS_PROXY")
 
+	if name, value := ChainedProxy(env, port); name != "" {
+		fmt.Fprintln(stderr, chainedProxyError(name, value))
+		return exit.Error
+	}
+
 	confirmed, health := ProbeHealth(port)
 	if !confirmed {
 		var spawnErr error

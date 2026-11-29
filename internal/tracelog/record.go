@@ -51,6 +51,11 @@ type Record struct {
 	// Threads continue for a thread that account does not hold, which
 	// Claude Code retries as a create itself. Never set together with Drift.
 	Passed404 bool `json:"passed404,omitempty"`
+	// LateToken marks a swapped request whose token came late (a refresh was
+	// in flight when it asked, or the token was only expiring) and which was
+	// refused after the refresh and retry (F302): a slow refresh, not route
+	// drift. Never set together with Drift.
+	LateToken bool `json:"lateToken,omitempty"`
 	// UnknownOwner marks a refused request for a claude.ai object whose
 	// owner chottag does not know (routed to the remote account as a
 	// fallback): not route drift (M12/R168). Refused holds the first status.

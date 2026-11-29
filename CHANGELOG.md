@@ -7,6 +7,20 @@ heading links to its full release notes in `docs/release-notes/`. A version
 reads "Unreleased" until it is dated in the commit that bumps plugin.json
 to it.
 
+## [0.11.2] - 2026-11-29
+
+### Added
+
+- `chottag stats` shows how much of each account's weekly credit went unused: `avg unused` (100% minus each 7-day window's peak, averaged) and `$ unused` (that share of the plan price), in the table, the HTML report and `--json` (`unusedPct`, `unusedUSD`, `avgUnusedPct`). A watched week in which the account was never used now counts as a 0% window (`inferred`) instead of being left out. Keep, downgrade and cancel verdicts end with the unused share.
+
+### Fixed
+
+- A request refused 401 because its account's token was still refreshing or about to expire (for example just after the Mac wakes from sleep) is no longer counted as route drift: it is logged as a slow refresh and marked `lateToken` in the trace.
+- A request for a remote or owner account whose token refresh is already running waits for that refresh up to 30 seconds instead of sending at 15; with no refresh running the wait stays 15 seconds.
+- `chottag doctor`'s `route-drift` row names the last counted request (method, path template, account, time); `status --json` gains `daemon.lastDrift`.
+- The `claude` shim and `chottag daemon start` refuse to start a daemon when `HTTPS_PROXY`, `https_proxy` or `CHOTTAG_UPSTREAM_PROXY` points at another chottag daemon (such as a test setup launched from a session running under your main chottag), naming the variable and telling you to unset it, instead of failing every request with a 502.
+- `chottag stats`: a rotation-off account's verdict no longer suggests `chottag plan`, which cannot bring it into the fleet math; the overall "not enough history" line says "have" for more than one account; the `weekly peak %` line is shown only for an account with two or more windows (one window's peak is its `avg 7d peak`).
+
 ## [0.11.1] - 2026-11-27
 
 ### Fixed
@@ -566,6 +580,7 @@ The first release. [0.3.0] was never released, so its changes ship here too.
 - The daemon runs from a fixed working directory, and the plugin skill
   pre-approves only read-only commands and everyday account switches.
 
+[0.11.2]: docs/release-notes/v0.11.2.md
 [0.11.1]: docs/release-notes/v0.11.1.md
 [0.11.0]: docs/release-notes/v0.11.0.md
 [0.10.15]: docs/release-notes/v0.10.15.md

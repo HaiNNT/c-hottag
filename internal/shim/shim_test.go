@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"github.com/HaiNNT/c-hottag/internal/ca"
+	"github.com/HaiNNT/c-hottag/internal/exit"
 	"github.com/HaiNNT/c-hottag/internal/proxy"
 	"github.com/HaiNNT/c-hottag/internal/proxyauth"
 	"github.com/HaiNNT/c-hottag/internal/redact"
@@ -663,5 +664,40 @@ func TestReusesAnAlreadyMergedCABundleWithoutMergingAgain(t *testing.T) {
 	}
 	if n := strings.Count(string(after), strings.TrimSpace(string(ours))); n != 1 {
 		t.Errorf("chottag's own CA appears %d times in the bundle after pass 2, want exactly 1", n)
+	}
+}
+
+// R209: a dev shim launched from a prod chottag session must not start its
+// daemon chained through prod's proxy.
+func TestRunRefusesAProxyThatIsAnotherChottagDaemon(t *testing.T) {
+	for _, env := range []string{
+		"HTTPS_PROXY=http://chottag.default.abc:sekret@127.0.0.1:47821",
+		"https_proxy=http://chottag:sekret@127.0.0.1:47821",
+		"CHOTTAG_UPSTREAM_PROXY=http://127.0.0.1:47821",
+	} {
+		home := t.TempDir()
+		writeStateWithPort(t, home, closedPort(t))
+		real := fakeClaude(t)
+		var got execCall
+		defer swapExec(home, &got)()
+		defer swapSpawn(func(exe, h, upstream string) error {
+			t.Errorf("%s: spawned a daemon", env)
+			return nil
+		})()
+		var stderr bytes.Buffer
+		code := Run(nil, home, []string{"PATH=" + filepath.Dir(real), env}, ownVersion, io.Discard, &stderr)
+		name := env[:strings.Index(env, "=")]
+		msg := stderr.String()
+		if code != exit.Error || got.bin != "" {
+			t.Errorf("%s: Run = %d, exec %q; want exit.Error and no launch", env, code, got.bin)
+		}
+		for _, want := range []string{name, "127.0.0.1:47821", "unset " + name} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("%s: message %q lacks %q", env, msg, want)
+			}
+		}
+		if strings.Contains(msg, "sekret") {
+			t.Errorf("%s: secret in message %q", env, msg)
+		}
 	}
 }

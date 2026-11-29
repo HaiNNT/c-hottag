@@ -252,6 +252,10 @@ type Daemon struct {
 	// route may belong to the remote account. Per daemon generation like
 	// RouteDrift; omitted when zero.
 	RouteDriftUnclassified uint64 `json:"routeDriftUnclassified,omitempty"`
+	// LastDrift names the most recent request counted in RouteDrift (F302):
+	// method, path template, account and time. Metadata only; omitted when
+	// none was counted in this daemon generation.
+	LastDrift *DriftNote `json:"lastDrift,omitempty"`
 	// UnknownLimitClaims lists the binding limit claims of rejected refusals
 	// that chottag does not classify (R194), at most MaxUnknownClaims names,
 	// first seen kept. Evidence only; omitted when empty.
@@ -425,6 +429,35 @@ func (f *File) ClearDaemon() {
 // have lasted before it is reported as a fault: the desktop notice and the
 // doctor row both wait for it (R183), so one stray 401 is not an alarm.
 const HomeLoginSettle = 30 * time.Second
+
+// DriftNote is the metadata of one request counted as route drift: Path is
+// the route-table template (/api/frame/{id}), never a raw path.
+type DriftNote struct {
+	Method  string    `json:"method"`
+	Path    string    `json:"path"`
+	Account string    `json:"account"`
+	At      time.Time `json:"at"`
+}
+
+// SetLastDrift stamps the last counted drift (nil for none) and reports
+// whether that changed anything. A nil Daemon is created only for a non-nil
+// note.
+func (f *File) SetLastDrift(n *DriftNote) bool {
+	if f.Daemon == nil {
+		if n == nil {
+			return false
+		}
+		f.Daemon = &Daemon{}
+	}
+	switch {
+	case n == nil && f.Daemon.LastDrift == nil:
+		return false
+	case n != nil && f.Daemon.LastDrift != nil && *n == *f.Daemon.LastDrift:
+		return false
+	}
+	f.Daemon.LastDrift = n
+	return true
+}
 
 // SetHomeLoginRefused stamps the start of the open episode in which Home's
 // login was refused (the zero time for none) and reports whether that changed

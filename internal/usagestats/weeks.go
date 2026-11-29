@@ -68,14 +68,20 @@ func accountWeeks(name, curTier string, curUnits float64, snaps []usagelog.Snaps
 		}
 		g.peak = max(g.peak, *s.P7)
 	}
-	if n > 0 && len(groups) > n {
-		groups = groups[len(groups)-n:]
-	}
-	out := make([]Week, 0, len(groups))
+	wins := make([]window, 0, len(groups))
 	for _, g := range groups {
-		end := time.Unix(g.reset, 0)
+		wins = append(wins, window{end: time.Unix(g.reset, 0), peak: g.peak, latest: g.latest})
+	}
+	wins = fillIdle(wins, idleSamples(name, snaps, now), now)
+	if n > 0 && len(wins) > n {
+		wins = wins[len(wins)-n:]
+	}
+	out := make([]Week, 0, len(wins))
+	for _, g := range wins {
+		end := g.end
 		begin := end.Add(-weekLen)
-		w := Week{Reset: end, PeakPct: g.peak, Limited: g.peak >= limitedPeak, Units: windowUnits(g.latest, curTier, curUnits)}
+		w := Week{Reset: end, PeakPct: g.peak, Limited: g.peak >= limitedPeak, Units: windowUnits(g.latest, curTier, curUnits),
+			UnusedPct: max(0, 100-g.peak), Inferred: g.inferred}
 		for _, d := range days {
 			if d.Acct != name || d.Src == "home" {
 				continue
@@ -95,6 +101,79 @@ func accountWeeks(name, curTier string, curUnits float64, snaps []usagelog.Snaps
 			w.USDPerPct = &v
 		}
 		out = append(out, w)
+	}
+	return out
+}
+
+// window is one 7d window before it is priced: a reported reset, or an
+// inferred idle one.
+type window struct {
+	end      time.Time
+	peak     float64
+	latest   usagelog.Snapshot
+	inferred bool
+}
+
+// idleSamples are the account's complete-period samples with a 7d reading
+// but no reset: Anthropic reports no reset for a window nothing was used in.
+func idleSamples(name string, snaps []usagelog.Snapshot, now time.Time) []usagelog.Snapshot {
+	var out []usagelog.Snapshot
+	for _, s := range snaps {
+		if s.Acct == name && s.R7 == 0 && s.P7 != nil && s.T.Before(now) {
+			out = append(out, s)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].T.Before(out[j].T) })
+	return out
+}
+
+// fillIdle adds, on the 7-day grid of the reported windows, each complete
+// window that has no reported reset but holds an idle sample: chottag was
+// watching and the account was not used, so the window counts as 0% used
+// (R207). A gap with no sample at all stays out: nothing shows chottag was
+// watching. With no reported window there is no grid, so nothing is added.
+func fillIdle(wins []window, idle []usagelog.Snapshot, now time.Time) []window {
+	if len(wins) == 0 || len(idle) == 0 {
+		return wins
+	}
+	inferred := func(end time.Time) (window, bool) {
+		begin := end.Add(-weekLen)
+		w := window{end: end, inferred: true}
+		found := false
+		for _, s := range idle {
+			if s.T.Before(begin) || !s.T.Before(end) {
+				continue
+			}
+			if !found || !s.T.Before(w.latest.T) {
+				w.latest = s
+			}
+			w.peak = max(w.peak, *s.P7)
+			found = true
+		}
+		return w, found
+	}
+	var out []window
+	// Before the first reported window, back to the earliest idle sample.
+	var before []window
+	for end := wins[0].end.Add(-weekLen); end.After(idle[0].T); end = end.Add(-weekLen) {
+		if w, ok := inferred(end); ok {
+			before = append([]window{w}, before...)
+		}
+	}
+	out = append(out, before...)
+	for i, cur := range wins {
+		out = append(out, cur)
+		// Up to the next reported window's start (with the merge slack), or
+		// to now for the last one: only complete windows count.
+		limit := now
+		if i+1 < len(wins) {
+			limit = wins[i+1].end.Add(-weekLen + mergeGap)
+		}
+		for end := cur.end.Add(weekLen); !end.After(limit); end = end.Add(weekLen) {
+			if w, ok := inferred(end); ok {
+				out = append(out, w)
+			}
+		}
 	}
 	return out
 }

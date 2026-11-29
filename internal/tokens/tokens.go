@@ -258,6 +258,15 @@ func (m *Manager) Token(ctx context.Context, slotDir string) (string, creds.Stat
 	return "", st, false
 }
 
+// Refreshing reports whether a refresh of slotDir is running now (F302): the
+// selector gives a request the longer wait when one is.
+func (m *Manager) Refreshing(slotDir string) bool {
+	s := m.slotFor(slotDir)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.refreshing
+}
+
 // Await is Token's blocking counterpart. F166: a remote object was
 // requested as the Home account because Home's own refresh was still
 // running when Token's usual passthrough (StateStale, ok=false) chose it —

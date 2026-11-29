@@ -269,3 +269,23 @@ func TestTokenLoginRefusedStillReportedWhenStateJSONIsUnreadable(t *testing.T) {
 		t.Fatalf("token:A = %+v, want the recorded login-refused problem, not an internal error", r)
 	}
 }
+
+// F302: the row names the last counted drift request, metadata only.
+func TestRouteDriftDetailNamesTheLastDriftRequest(t *testing.T) {
+	note := &status.DriftNote{Method: "GET", Path: "/api/frame/{id}", Account: "alice", At: testNow.Add(-time.Minute)}
+	for _, hb := range []time.Time{testNow.Add(-10 * time.Second), testNow.Add(-time.Hour)} {
+		ti := newTestInstall(t)
+		writeTestStatus(t, ti.home, status.File{Daemon: &status.Daemon{Heartbeat: hb, RouteDrift: 1, LastDrift: note}})
+		r := rowByID(t, mustRun(t, ti.env, []Check{routeDriftCheck()}, true), "route-drift")
+		for _, want := range []string{"GET /api/frame/{id}", "as alice", note.At.Local().Format("Jan 2 15:04:05")} {
+			if !strings.Contains(r.Detail, want) {
+				t.Fatalf("detail %q lacks %q", r.Detail, want)
+			}
+		}
+	}
+	ti := newTestInstall(t)
+	writeTestStatus(t, ti.home, status.File{Daemon: &status.Daemon{Heartbeat: testNow.Add(-10 * time.Second), RouteDrift: 1}})
+	if r := rowByID(t, mustRun(t, ti.env, []Check{routeDriftCheck()}, true), "route-drift"); strings.Contains(r.Detail, "the last was") {
+		t.Fatalf("detail %q names a request none was recorded for", r.Detail)
+	}
+}

@@ -46,6 +46,8 @@ type Options struct {
 	OnMessageUsage func(account string, u msgusage.Usage, at time.Time)
 	// OnServingRefusal is Config.OnServingRefusal (R158).
 	OnServingRefusal func(account string, status int, errType string, resent bool, method, path string)
+	// OnLateRefusal is Config.OnLateRefusal (F302).
+	OnLateRefusal func(account string, status int, errType string, method, path string)
 	// OnUnclassifiedRefusal is Config.OnUnclassifiedRefusal (R186).
 	OnUnclassifiedRefusal func(account string, status int, method, path string)
 	// LoginRefused is Config.LoginRefused (R201).
@@ -170,6 +172,7 @@ func Start(t *testing.T, upstream http.Handler, opts Options) *Harness {
 		WallRetry:             opts.WallRetry,
 		OnServingRefusal:      opts.OnServingRefusal,
 		OnUnknownOwner:        opts.OnUnknownOwner,
+		OnLateRefusal:         opts.OnLateRefusal,
 		OnUnclassifiedRefusal: opts.OnUnclassifiedRefusal,
 		OnOwnerFound:          opts.OnOwnerFound,
 		OnHomeLogin:           opts.OnHomeLogin,

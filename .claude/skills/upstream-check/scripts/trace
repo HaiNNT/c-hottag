@@ -148,6 +148,43 @@ PY
 # ---- 3. start the dev daemon and the trace window --------------------------
 
 scripts/dev-env run daemon start >&2 || true
+
+# R209: a dead dev login (Claude Code marks one with an empty refreshToken,
+# loginEnded "time_limit" and a cleared accessToken, which chottag reports as
+# token "needs-login"; a 401/403 on serving requests sets loginRefused) made
+# every step fail with "Failed to authenticate" until the owner re-logged in.
+# Read the account's recorded state once the daemon is up and fail fast. The
+# token field is the daemon's own record, so give it a few seconds to appear;
+# if it never does, go on: the steps are then the only probe there is.
+login_state=""
+tries=0
+while [ "$tries" -lt 5 ]; do
+	login_state=$(scripts/dev-env run status --json 2>/dev/null | python3 -c '
+import json, sys
+name = sys.argv[1]
+try:
+    doc = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for a in doc.get("accounts") or []:
+    if a.get("name") == name:
+        if a.get("loginRefused"):
+            print("refused")
+        else:
+            print(a.get("token") or "")
+        break
+' "$slot") || login_state=""
+	[ -z "$login_state" ] || break
+	tries=$((tries + 1))
+	[ "$tries" -lt 5 ] && sleep 1
+done
+case "$login_state" in
+needs-login | refused)
+	[ "$keep_daemon" -eq 1 ] || scripts/dev-env run daemon stop >&2 || true
+	die "the dev login for '$slot' is dead ($login_state); ask the owner to run scripts/dev-env run login $slot (in a browser, personal account, never the company Team account), then run this again"
+	;;
+esac
+
 scripts/dev-env run trace on --for 30m >&2
 
 # ---- 4. scratch workdir -----------------------------------------------------

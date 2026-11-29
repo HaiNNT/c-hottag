@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/HaiNNT/c-hottag/internal/proxy"
+	"github.com/HaiNNT/c-hottag/internal/redact"
 )
 
 // ourProxyURL is this daemon's own loopback address, spelled exactly as the
@@ -55,6 +56,28 @@ func SpawnUpstream(env []string, port int) string {
 	return shellProxy
 }
 
+// ChainedProxy reports the first of HTTPS_PROXY, https_proxy and
+// CHOTTAG_UPSTREAM_PROXY in env that names another chottag daemon (R209):
+// a loopback proxy URL that carries chottag's credential or sits on the
+// default port, and is not this daemon's own address (port). A daemon given
+// such a value as its upstream chains through the other daemon and fails
+// every request on its certificate (F251). The check is static, with no
+// network call: a shim launched from a chottag session always inherits the
+// credential form chottag wrote. A real corporate proxy is not matched.
+func ChainedProxy(env []string, port int) (name, value string) {
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", UpstreamProxyEnvVar} {
+		if v := envGet(env, k); isChottagProxy(v) && !IsOwnProxy(v, port) {
+			return k, v
+		}
+	}
+	return "", ""
+}
+
+// chainedProxyError is ChainedProxy's refusal text; the value is redacted.
+func chainedProxyError(name, value string) error {
+	return fmt.Errorf("chottag: %s=%s points at another chottag daemon, so this one would chain its upstream through it and every request would fail; run: unset %s", name, redact.UpstreamProxy(value), name)
+}
+
 // StartDaemon starts `chottag daemon run` for home, detached (spawnFn), and
 // polls ProbeHealth(port) until it confirms or pollBudget elapses (§4.3
 // step 3). It polls even when the spawn failed, because another launch may
@@ -62,6 +85,9 @@ func SpawnUpstream(env []string, port int) string {
 // result, never instead of it. Run calls this, and so do `chottag daemon
 // start|restart`: one way to start the daemon, not two (F103).
 func StartDaemon(home string, port int, env []string) (confirmed bool, health proxy.Health, spawnErr error) {
+	if name, value := ChainedProxy(env, port); name != "" {
+		return false, proxy.Health{}, chainedProxyError(name, value)
+	}
 	if exe, err := daemonExecutable(); err != nil {
 		spawnErr = err
 	} else {

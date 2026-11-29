@@ -278,6 +278,20 @@ func servingRefusalHook(log io.Writer, dn *daemonNotify, onRefused func(account 
 	}
 }
 
+// lateRefusalHook is proxy.Config.OnLateRefusal (F302): a request whose token
+// came late (a refresh was in flight, or the token was only expiring) was
+// refused after the refresh and retry. It is not route drift; the daemon.log
+// line says it was a slow refresh. Method and templated path only.
+func lateRefusalHook(log io.Writer) func(account string, status int, errType string, method, path string) {
+	return func(account string, status int, errType string, method, path string) {
+		code := strconv.Itoa(status)
+		if errType != "" {
+			code += " " + errType
+		}
+		fmt.Fprintf(log, "chottag: %s %s as %s was refused (%s) on a token that came late (a slow refresh); not counted as route drift\n", cleanLogField(method), cleanLogField(path), cleanLogField(account), code)
+	}
+}
+
 // unclassifiedEvery is the least time between two reports of a refused
 // unclassified route for one METHOD and path (R186).
 const unclassifiedEvery = time.Hour

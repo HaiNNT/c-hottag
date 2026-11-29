@@ -61,6 +61,14 @@ type Week struct {
 	Units     float64   `json:"units"` // capacity of the plan the window ran on
 	USD       float64   `json:"usd"`
 	USDPerPct *float64  `json:"usdPerPct"`
+	// UnusedPct is the share of the window's credit left at its reset
+	// (100 - PeakPct, at least 0); UnusedUSD is that share of a week of the
+	// plan price, null without a price (R207).
+	UnusedPct float64  `json:"unusedPct"`
+	UnusedUSD *float64 `json:"unusedUSD"`
+	// Inferred marks a window the account never used: chottag watched it
+	// but no reset was reported, so it counts as 0% used.
+	Inferred bool `json:"inferred"`
 }
 
 // AccountRow is one account's line of the report.
@@ -81,6 +89,10 @@ type AccountRow struct {
 	// From is the first day the price is pro-rated over: the later of the
 	// report's Since and the account's first evidence day (YYYY-MM-DD).
 	From string `json:"from"`
+	// AvgUnusedPct is the mean of the windows' UnusedPct; UnusedUSD their
+	// UnusedUSD summed (R207).
+	AvgUnusedPct *float64 `json:"avgUnusedPct"`
+	UnusedUSD    *float64 `json:"unusedUSD"`
 }
 
 // Verdict is the advice for one account. Kind is keep, upgrade, downgrade,

@@ -125,10 +125,20 @@ func routeDriftCheck() Check {
 			if d.RouteDriftUnclassified > 0 {
 				detail += fmt.Sprintf("; %d of them were on an unclassified route refused 403, which may belong to the remote account (please report it)", d.RouteDriftUnclassified)
 			}
+			detail += lastDriftText(d.LastDrift)
 			return Finding{Status: StatusProblem, Detail: detail, Hint: "chottag trace on"}
 		}
-		return Finding{Status: StatusInfo, Detail: fmt.Sprintf("the last daemon saw %d swapped request(s) refused after a refresh and retry; it is not running now", d.RouteDrift), Hint: "chottag trace on"}
+		return Finding{Status: StatusInfo, Detail: fmt.Sprintf("the last daemon saw %d swapped request(s) refused after a refresh and retry; it is not running now", d.RouteDrift) + lastDriftText(d.LastDrift), Hint: "chottag trace on"}
 	}}
+}
+
+// lastDriftText names the last counted drift request (F302): method, path
+// template, account and time. Metadata only.
+func lastDriftText(n *status.DriftNote) string {
+	if n == nil {
+		return ""
+	}
+	return fmt.Sprintf("; the last was %s %s as %s at %s", n.Method, n.Path, n.Account, n.At.Local().Format("Jan 2 15:04:05"))
 }
 
 // homeLoginCheck is the home-login row (R183): Claude Code gates every request

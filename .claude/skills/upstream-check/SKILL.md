@@ -45,6 +45,12 @@ logins) so it never touches the owner's daily chottag install (R91).
    step per model (plus a plain session-start step) through the dev shim,
    summarizes the routes it saw into `routes/<version>.txt`, and prints a
    result line per step plus a privacy check.
+   Before any step it starts the dev daemon and reads the slot's token state
+   from `scripts/dev-env run status --json`; if the login is dead
+   (`token: needs-login`, which is how a Claude Code login with an empty
+   refresh token and `loginEnded` set shows up, or a `loginRefused` mark) it
+   exits 1 saying to ask the owner to run `scripts/dev-env run login NAME`.
+   Relay that to the owner and stop; don't retry.
 
 5. **Diff.** Run `scripts/diff-routes routes/<version>.txt` (OLD defaults
    to the highest routes table below the new version) or

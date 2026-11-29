@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -198,6 +199,13 @@ type Config struct {
 	// they settle as login refusals (R201).
 	OnServingRefusal func(account string, status int, errType string, resent bool, method, path string)
 
+	// OnLateRefusal, when set, is called when a request whose token came late
+	// (the chooser called MarkLateToken: a refresh was in flight, or the token
+	// was only expiring) stays refused after the refresh and retry (F302). It
+	// is not route drift: the daemon logs it as a slow refresh. path is the
+	// path template.
+	OnLateRefusal func(account string, status int, errType string, method, path string)
+
 	// LoginRefused, when set (R201), says whether the daemon has marked
 	// account's login refused. It is called on the request goroutine only
 	// after a fallback-route refusal (and from SettleRefusals), so it must not
@@ -303,6 +311,11 @@ type Server struct {
 	netDialer *net.Dialer // nil when cfg.DialContext was supplied
 	transport *http.Transport
 	drift     atomic.Uint64
+	// lateRefusals counts refusals after a late token (F302); lastDrift is
+	// the metadata of the latest counted drift.
+	lateRefusals atomic.Uint64
+	lastDriftMu  sync.Mutex
+	lastDrift    LastDrift
 	// driftUnclassified counts the drift that was an unclassified route
 	// refused 403 (R186); it is a subset of drift.
 	driftUnclassified atomic.Uint64

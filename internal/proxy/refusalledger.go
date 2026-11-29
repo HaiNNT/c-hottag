@@ -111,6 +111,7 @@ func (s *Server) reportLoginRefusal(p parkedRefusal) {
 // when it was a 403 (or a 401 permission_error): R186.
 func (s *Server) reportRouteRefusal(p parkedRefusal) {
 	s.drift.Add(1)
+	s.noteDrift(p.method, p.path, p.account)
 	if p.status == http.StatusForbidden || (p.status == http.StatusUnauthorized && p.errType == "permission_error") {
 		s.driftUnclassified.Add(1)
 		if s.cfg.OnUnclassifiedRefusal != nil {

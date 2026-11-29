@@ -97,6 +97,7 @@ func buildFleet(in Input, n int) []fleetAcct {
 		}
 		if f.known {
 			f.weeks = accountWeeks(a.Name, f.tier, f.units, in.Snaps, in.Days, in.Now, n)
+			priceUnused(f.weeks, f.price)
 		}
 		out = append(out, f)
 	}
@@ -161,12 +162,37 @@ func (f fleetAcct) row(tok Tok, since, end time.Time) AccountRow {
 		}
 	}
 	row.AvgPeak = mean(peaks)
+	var unused []float64
+	for _, w := range f.weeks {
+		unused = append(unused, w.UnusedPct)
+		if w.UnusedUSD != nil {
+			v := *w.UnusedUSD
+			if row.UnusedUSD != nil {
+				v += *row.UnusedUSD
+			}
+			row.UnusedUSD = &v
+		}
+	}
+	row.AvgUnusedPct = mean(unused)
 	row.USDPerPct = mean(perPct)
 	if row.USDPerPct != nil && f.units > 0 {
 		v := *row.USDPerPct / f.units
 		row.USDPerUnitPct = &v
 	}
 	return row
+}
+
+// priceUnused sets each window's UnusedUSD: its unused share of a week of
+// the monthly price. No price, or a zero one, leaves it null.
+func priceUnused(weeks []Week, price *float64) {
+	if price == nil || *price <= 0 {
+		return
+	}
+	perWeek := *price * 7 / daysPerMonth
+	for i := range weeks {
+		v := perWeek * weeks[i].UnusedPct / 100
+		weeks[i].UnusedUSD = &v
+	}
 }
 
 func (f fleetAcct) maxPeak() float64 {
@@ -202,7 +228,7 @@ func verdictFor(f fleetAcct, fleet []fleetAcct, n int) Verdict {
 		if f.unregistered {
 			v.Text = "No verdict: not a registered account (history only). Run chottag plan if it is still in use."
 		} else if !f.info.Rotates {
-			v.Text = "No verdict: rotation is off for this account, so it stays out of the fleet math. Run chottag plan to set its tier or price."
+			v.Text = "No verdict: rotation is off for this account, so it stays out of the fleet math."
 		} else {
 			v.Text = "No verdict: the tier is not one chottag can size (pro, max5x, ultra). Run chottag plan to set its tier."
 		}
@@ -230,6 +256,23 @@ func verdictFor(f fleetAcct, fleet []fleetAcct, n int) Verdict {
 	v.Basis["maxDemandUnits"] = demand
 	v.Basis["units"] = f.units
 	facts := fmt.Sprintf("Weekly peak averaged %.0f%% over %d windows, limited in %d", avg, len(f.weeks), limited)
+	// unused is the R207 sentence the cancel, downgrade and keep advice end with.
+	var unusedPct, unusedUSD float64
+	priced := false
+	for _, w := range f.weeks {
+		unusedPct += w.UnusedPct
+		if w.UnusedUSD != nil {
+			unusedUSD += *w.UnusedUSD
+			priced = true
+		}
+	}
+	unusedPct /= float64(len(f.weeks))
+	v.Basis["avgUnusedPct"] = unusedPct
+	unused := fmt.Sprintf(" On average %.0f%% of each week's credit went unused.", unusedPct)
+	if priced {
+		v.Basis["unusedUSD"] = unusedUSD
+		unused = fmt.Sprintf(" On average %.0f%% of each week's credit went unused ($%.2f over %d windows).", unusedPct, unusedUSD, len(f.weeks))
+	}
 
 	if avg >= upgradeAvg || limited >= upgradeLimit {
 		if next := rank(f.tier) + 1; next < len(tierOrder) {
@@ -254,7 +297,7 @@ func verdictFor(f fleetAcct, fleet []fleetAcct, n int) Verdict {
 		if spare >= demand {
 			v.Kind = "cancel"
 			v.Text = fmt.Sprintf("Cancel candidate. %s (below %.0f%%) and the other accounts have %.1f spare units against its %.1f-unit peak.",
-				facts, cancelAvg, spare, demand)
+				facts, cancelAvg, spare, demand) + unused
 			return v
 		}
 	}
@@ -263,12 +306,12 @@ func verdictFor(f fleetAcct, fleet []fleetAcct, n int) Verdict {
 		if demand <= downgradeFill*tierUnits[t] {
 			v.Kind = "downgrade"
 			v.Text = fmt.Sprintf("Consider downgrade to %s. Peak demand %.1f units fits %.0f units at <= %.0f%% in every window.",
-				display(t), demand, tierUnits[t], downgradeFill*100)
+				display(t), demand, tierUnits[t], downgradeFill*100) + unused
 			return v
 		}
 	}
 	v.Kind = "keep"
-	v.Text = fmt.Sprintf("Keep. %s; peak demand %.1f of %.0f units.", facts, demand, f.units)
+	v.Text = fmt.Sprintf("Keep. %s; peak demand %.1f of %.0f units.", facts, demand, f.units) + unused
 	return v
 }
 
@@ -296,7 +339,11 @@ func overall(fleet []fleetAcct, n int) Overall {
 	}
 	if len(short) > 0 {
 		o.Kind = "insufficient"
-		o.Text = fmt.Sprintf("Not enough history to size the fleet: %s has fewer than %d complete 7d windows.", strings.Join(short, ", "), n)
+		verb := "has"
+		if len(short) > 1 {
+			verb = "have"
+		}
+		o.Text = fmt.Sprintf("Not enough history to size the fleet: %s %s fewer than %d complete 7d windows.", strings.Join(short, ", "), verb, n)
 		return o
 	}
 	weekly := map[string]float64{}

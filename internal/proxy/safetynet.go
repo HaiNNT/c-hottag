@@ -40,6 +40,12 @@ type safetyNet struct {
 	unclassified   bool
 	onUnclassified func(account string, status int)
 	onDrift        func() // marks the trace record
+	// driftNote records the counted drift's metadata (F302).
+	driftNote func(account string)
+	// late is the request's late-token mark (F302): when set, a 401 that
+	// survives the retry is a slow refresh's (onLate), not route drift.
+	late   *lateMark
+	onLate func(account string, status int, errType string)
 	// serving is true for a plain serving route (class serving, no object):
 	// a request there that is refused twice is the account's login being
 	// refused, not a route-table mismatch, so it is not counted as route
@@ -144,6 +150,7 @@ func (s *safetyNet) RoundTrip(req *http.Request) (*http.Response, error) {
 		limit = maxReplayBody
 	}
 	body, replayable := bufferBody(req, limit)
+	s.late, _ = req.Context().Value(lateKey{}).(*lateMark)
 	resp, err := s.base.RoundTrip(req)
 	if err == nil && resp.StatusCode == http.StatusTooManyRequests && s.wallRetry != nil && replayable {
 		resp, err = s.retryAtWall(req, body, resp)
@@ -316,10 +323,20 @@ func (s *safetyNet) countRefusal(status int, resent bool) {
 		}
 		return
 	}
+	if status == http.StatusUnauthorized && s.late != nil && s.late.set.Load() && s.onLate != nil {
+		// F302: the token this request carried came late (a refresh was in
+		// flight, or it was only expiring), so the 401 is that refresh's,
+		// not a route the table has wrong.
+		s.onLate(s.account, status, s.firstType)
+		return
+	}
 	if s.onDrift != nil {
 		s.onDrift()
 	}
 	s.drift.Add(1)
+	if s.driftNote != nil {
+		s.driftNote(s.account)
+	}
 	if s.unclassified && s.onUnclassified != nil &&
 		(status == http.StatusForbidden || (status == http.StatusUnauthorized && s.firstType == "permission_error")) {
 		s.onUnclassified(s.account, status)

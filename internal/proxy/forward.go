@@ -80,7 +80,11 @@ func (s *Server) forward(w http.ResponseWriter, r *http.Request, form string) {
 	ownerKnown := false // Choose took the account from the owner map
 	refusal := ""
 	if s.cfg.Choose != nil && d.Class != router.Untouched && r.URL.Scheme == "https" && rec.Auth == "oauth-access" {
-		acct, tok, owner, ok, why := s.choose(r.Context(), d, bodyID)
+		// The chooser marks a request whose token came late (F302); the mark
+		// rides the request context so the safety net sees it too.
+		ctx, _ := withLateMark(r.Context())
+		r = r.WithContext(ctx)
+		acct, tok, owner, ok, why := s.choose(ctx, d, bodyID)
 		refusal = why
 		ownerKnown = owner
 		if ok {
@@ -511,9 +515,17 @@ func (s *Server) transportFor(account, originalAuth, originalAPIKey string, d ro
 		original: originalAuth, originalAPIKey: originalAPIKey, drift: &s.drift,
 		ownerAnswer: ownerAnswer,
 		onDrift:     func() { rec.Drift = true },
-		serving:     d.Class == router.Serving && d.Object == "" && !d.Fallback,
-		onRefused:   func(status int, errType string) { rec.Refused, rec.RefusedType = status, errType },
-		onResent:    onResent,
+		driftNote:   func(acct string) { s.noteDrift(rec.Method, rec.Path, acct) },
+		onLate: func(acct string, status int, errType string) {
+			rec.LateToken = true
+			s.lateRefusals.Add(1)
+			if s.cfg.OnLateRefusal != nil {
+				s.cfg.OnLateRefusal(acct, status, errType, rec.Method, rec.Path)
+			}
+		},
+		serving:   d.Class == router.Serving && d.Object == "" && !d.Fallback,
+		onRefused: func(status int, errType string) { rec.Refused, rec.RefusedType = status, errType },
+		onResent:  onResent,
 		onServingRefusal: func(acct string, status int, errType string, resent bool) {
 			if s.cfg.OnServingRefusal != nil {
 				s.cfg.OnServingRefusal(acct, status, errType, resent, rec.Method, rec.Path)

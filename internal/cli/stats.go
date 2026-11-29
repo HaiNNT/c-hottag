@@ -439,7 +439,7 @@ func renderStatsText(w io.Writer, rep usagestats.Report, norot map[string]bool, 
 
 	fmt.Fprintln(w)
 	tw = tabwriter.NewWriter(w, 2, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "Accounts\tplan\tprice\t$ value\tvalue/price\tavg 7d peak\t$ per 1% (7d)\t$ per 1% of a Pro")
+	fmt.Fprintln(tw, "Accounts\tplan\tprice\t$ value\tvalue/price\tavg 7d peak\tavg unused\t$ unused\t$ per 1% (7d)\t$ per 1% of a Pro")
 	for _, a := range rep.Accounts {
 		name := a.Name
 		if norot[a.Name] {
@@ -449,12 +449,13 @@ func renderStatsText(w io.Writer, rep usagestats.Report, norot map[string]bool, 
 		if a.ValueRatio != nil && a.From > rep.Since.Format("2006-01-02") {
 			ratio += " (since " + a.From + ")"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, tierLabel(a.Tier), dollars(a.Price),
-			valueText(a), ratio, pctText(a.AvgPeak), dollars(a.USDPerPct), dollars(a.USDPerUnitPct))
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, tierLabel(a.Tier), dollars(a.Price),
+			valueText(a), ratio, pctText(a.AvgPeak), pctText(a.AvgUnusedPct), dollars(a.UnusedUSD), dollars(a.USDPerPct), dollars(a.USDPerUnitPct))
 	}
 	tw.Flush()
 	for _, a := range rep.Accounts {
-		if len(a.Weeks) == 0 {
+		// One window's peak is already its avg 7d peak (R206).
+		if len(a.Weeks) < 2 {
 			continue
 		}
 		peaks := make([]string, len(a.Weeks))

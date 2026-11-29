@@ -178,6 +178,16 @@ choose. Either unset `HTTPS_PROXY` in that shell, or run `chottag daemon
 restart` from the shell you actually want the daemon to read its
 environment from.
 
+## HTTPS_PROXY points at another chottag daemon
+
+Starting a second chottag (a dev sandbox, say) from a shell that already runs
+under the first one inherits that one's `HTTPS_PROXY`. The new daemon would
+take it as its upstream, chain through the first, and fail every request with
+a `502`. The `claude` shim and `chottag daemon start` refuse instead, naming
+the variable (`HTTPS_PROXY`, `https_proxy` or `CHOTTAG_UPSTREAM_PROXY`) and the
+other daemon's address. Run `unset` on that variable and start again. A proxy
+that names this home's own daemon is fine, and so is a real corporate proxy.
+
 ## The daemon runs an older version
 
 `claude` starts the daemon on demand but does not upgrade an already
@@ -276,7 +286,12 @@ counted: see [An object's owner is unknown](#an-objects-owner-is-unknown). Run
 `chottag trace on`, reproduce the drifted request, then `chottag trace
 summarize`, and open an issue with that output — it holds route shapes,
 never tokens. (A claude.ai connector's own 401/403/404 from the account
-chottag recorded as its owner is passed through and not counted.)
+chottag recorded as its owner is passed through and not counted. A 401 on a
+request whose token came late, because a refresh for that account was running
+or the token was only expiring, as after a wake from sleep, is not counted
+either: the daemon log says it was a slow refresh and the trace record is
+marked `lateToken`.) The `route-drift` row names the last counted request
+(method, path template, account and time).
 
 ## A route was refused as the serving account
 

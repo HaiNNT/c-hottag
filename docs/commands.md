@@ -806,6 +806,7 @@ unknown or already past, has no `↻`. `--json` already carries the times as
     "heartbeat": "2026-09-28T14:00:30Z",
     "routeDrift": 0,
     "routeDriftUnclassified": 0,
+    "lastDrift": {"method": "POST", "path": "/api/frame/{id}", "account": "work", "at": "2026-09-28T13:59:41Z"},
     "unknownLimitClaims": [{"claim": "seven_day_fable", "count": 2, "lastSeen": "2026-09-28T13:50:00Z"}],
     "homeLoginRefused": "2026-09-28T13:58:12Z",
     "zeroIdExtractions": 0,
@@ -1036,6 +1037,15 @@ restarts, so the row stays until the evidence is gone: `noFiveHour` until a
 5-hour window is seen again, `unknownLimitClaims` until the status cache is
 removed.
 
+`daemon.lastDrift` names the latest request counted in `daemon.routeDrift`:
+`method`, `path` (the route-table template, such as `/api/frame/{id}`, never a
+raw path, a query or an id), `account` and `at`. Metadata only. It is absent
+until a drift is counted, and it stays (like the counter) when the daemon stops;
+`chottag doctor`'s `route-drift` row repeats it. A 401 on a request whose token
+came late (a refresh for that account was running when the request asked for
+it, or the token was only expiring) is not counted as drift: the trace record
+is marked `lateToken` and the daemon log has a line saying so.
+
 `daemon.homeLoginRefused` is when Claude Code's own (Home) login started being
 refused: the first 401 of an open episode, on a request that went out on that
 login (not swapped, or resent on it by the safety net). A 2xx on that login
@@ -1153,11 +1163,11 @@ prints the path only.
   "accounts": [
     {
       "name": "B", "tier": "max20x", "units": 20, "price": 200, "priceSource": "list",
-      "tok": {"in": 2100, "out": 410000, "cr": 9800000, "cw5m": 0, "cw1h": 36000, "web": 0, "total": 10248100, "usd": 41.7, "usdUnknown": false, "estimated": false}, "valueRatio": 0.25, "avgPeak": 78, "usdPerPct": 0.54, "usdPerUnitPct": 0.027, "from": "2026-11-01",
-      "weeks": [{"reset": "2026-11-20T09:00:00+07:00", "peakPct": 78, "limited": false, "units": 20, "usd": 42.1, "usdPerPct": 0.54}]
+      "tok": {"in": 2100, "out": 410000, "cr": 9800000, "cw5m": 0, "cw1h": 36000, "web": 0, "total": 10248100, "usd": 41.7, "usdUnknown": false, "estimated": false}, "valueRatio": 0.25, "avgPeak": 78, "usdPerPct": 0.54, "usdPerUnitPct": 0.027, "from": "2026-11-01", "avgUnusedPct": 22, "unusedUSD": 10.12,
+      "weeks": [{"reset": "2026-11-20T09:00:00+07:00", "peakPct": 78, "limited": false, "units": 20, "usd": 42.1, "usdPerPct": 0.54, "unusedPct": 22, "unusedUSD": 10.12, "inferred": false}]
     }
   ],
-  "verdicts": [{"account": "B", "kind": "keep", "text": "Keep. Weekly peak averaged 78% over 4 windows, limited in 0; peak demand 15.6 of 20 units.", "basis": {"avgPeak": 78}}],
+  "verdicts": [{"account": "B", "kind": "keep", "text": "Keep. Weekly peak averaged 78% over 4 windows, limited in 0; peak demand 15.6 of 20 units. On average 22% of each week's credit went unused ($40.94 over 4 windows).", "basis": {"avgPeak": 78, "avgUnusedPct": 22}}],
   "overall": {"payUSD": 200, "units": 20, "peakDemand": 15.6, "suggest": {"max20x": 1}, "suggestUSD": 200, "changes": [], "kind": "keep", "text": "You pay $200/mo for 20 units; ..."},
   "thresholds": {"windows": 4, "upgradeAvgPeak": 90, "headroom": 1.15},
   "notes": ["Units are chottag's capacity model, not Anthropic's published numbers; ..."],
@@ -1173,8 +1183,13 @@ of `since` and the account's first day in the ledger; `usdPerUnitPct` is
 `usdPerPct` is); `byModel` and `periods[].byModel` are
 keyed by model id, each value shaped like `total`. `tier` is the stored tier name (`max20x` for Ultra). `price` and
 `valueRatio` are `null` when the account has no price (a team plan, or no
-tier); `avgPeak` and `usdPerPct` are `null` without a complete 7-day window
-to average. A verdict's `kind` is `keep`, `upgrade`, `downgrade`, `cancel`,
+tier); `avgPeak`, `usdPerPct` and `avgUnusedPct` are `null` without a
+complete 7-day window to average. A window's `unusedPct` is 100 minus its
+`peakPct` (at least 0), and its `unusedUSD` that share of a week of the plan
+price; an account's `unusedUSD` sums its windows', and both are `null`
+without a price. `inferred` marks a window chottag counted as 0% used: it
+watched the account that week but no reset was reported, because nothing
+was used. A verdict's `kind` is `keep`, `upgrade`, `downgrade`, `cancel`,
 `insufficient` or `none`. `usdUnknown` and `estimated` mark a total that
 includes a model with no list price, or one priced as its family's newest.
 
@@ -1379,7 +1394,7 @@ Its checks, in the order they run:
 | `daemon-identity` | a running daemon proved it holds this install's proxy secret | `chottag daemon restart` |
 | `token:NAME` | the daemon's last recorded token state for the account; a problem when the daemon recorded the account's login refused (403) on serving requests (out of rotation until it answers again) | `chottag login NAME` |
 | `owners` | every `owners.json` entry names a registered account | `chottag own <kind> <id> <account>`, or re-run `chottag rename` |
-| `route-drift` | the running daemon saw a swapped request about a claude.ai object, to a route the table does not list, or answered 404 (except on `POST /v1/messages`), refused after a refresh and retry (resent on Home's login, or, for a remote, owner or pooled request, refused as is); a refused route on a serving account's fallback is settled later, up to 10 minutes: when the account is shown to work (a request on a listed serving route, such as `/v1/messages`, answered 2xx on its own login) it is counted, and when the account is marked login refused it is not (it is the account's login, not the route); a request for an object whose owner chottag does not know is not counted (it gets its own notice, `chottag: an artifact's owner is unknown`, at most once an hour per account); a 401 or 403 on `/v1/messages` or `POST /api/oauth/validate` is not counted; when some of the count was a route the table does not list refused 403 (or 401 `permission_error`), which may belong to the remote account, the detail says how many (`status --json` `daemon.routeDriftUnclassified`, absent when 0) and the daemon log has one line per method and path an hour | `chottag trace on` |
+| `route-drift` | the running daemon saw a swapped request about a claude.ai object, to a route the table does not list, or answered 404 (except on `POST /v1/messages`), refused after a refresh and retry (resent on Home's login, or, for a remote, owner or pooled request, refused as is); a refused route on a serving account's fallback is settled later, up to 10 minutes: when the account is shown to work (a request on a listed serving route, such as `/v1/messages`, answered 2xx on its own login) it is counted, and when the account is marked login refused it is not (it is the account's login, not the route); a request for an object whose owner chottag does not know is not counted (it gets its own notice, `chottag: an artifact's owner is unknown`, at most once an hour per account); a 401 or 403 on `/v1/messages` or `POST /api/oauth/validate` is not counted; the detail ends with the last counted request (`the last was POST /api/frame/{id} as work at Sep 28 13:59:41`, metadata only; `status --json` `daemon.lastDrift`); a 401 on a request whose token came late (a refresh was running when it asked for the token, or the token was only expiring) is a slow refresh and is not counted; when some of the count was a route the table does not list refused 403 (or 401 `permission_error`), which may belong to the remote account, the detail says how many (`status --json` `daemon.routeDriftUnclassified`, absent when 0) and the daemon log has one line per method and path an hour | `chottag trace on` |
 | `home-login` | Claude Code's own login (Home's) is not being refused: a problem while the running daemon has an open episode, at least 30 seconds old, of requests that went out on that login (not swapped, or resent on it) and were answered 401, since Claude Code then says `Login expired` in every session although chottag's accounts are fine (`status --json` `daemon.homeLoginRefused`, the episode's start, absent when none; a 2xx on that login closes it); info when no daemon has reported | run `/login` in a Claude Code session |
 | `limits` | whether every account is currently limited | wait for a reset |
 | `version-drift` | the installed Claude Code version has been traced | `chottag trace on` |

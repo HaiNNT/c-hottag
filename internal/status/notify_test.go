@@ -106,3 +106,22 @@ func TestSetUnclassifiedDriftStampsAndCreatesTheDaemonObject(t *testing.T) {
 		t.Errorf("zero value is marshalled: %s", b)
 	}
 }
+
+func TestSetLastDriftStampsOnlyOnChange(t *testing.T) {
+	var f status.File
+	if f.SetLastDrift(nil) || f.Daemon != nil {
+		t.Fatal("clearing on an empty file changed it")
+	}
+	n := &status.DriftNote{Method: "GET", Path: "/api/frame/{id}", Account: "alice", At: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	if !f.SetLastDrift(n) || f.Daemon == nil || *f.Daemon.LastDrift != *n {
+		t.Fatalf("Daemon = %+v", f.Daemon)
+	}
+	same := *n
+	if f.SetLastDrift(&same) {
+		t.Fatal("an identical note reported a change")
+	}
+	b, _ := json.Marshal(status.Daemon{})
+	if strings.Contains(string(b), "lastDrift") {
+		t.Errorf("zero value is marshalled: %s", b)
+	}
+}

@@ -310,6 +310,7 @@ func runProxyWithSignal(args []string, stdout, stderr, startupErr io.Writer, sig
 	cfg.OnMessageUsage = urec.Message
 	cfg.WallRetry = as.wallRetry
 	cfg.OnServingRefusal = servingRefusalHook(stderr, dn, loginRefusal.refused)
+	cfg.OnLateRefusal = lateRefusalHook(stderr)
 	cfg.LoginRefused = loginRefusal.isRefused
 	cfg.OnUnclassifiedRefusal = unclassifiedRefusalHook(stderr, dn, time.Now)
 	homeLogin := newHomeLoginWatch(stderr, dn, time.Now)
@@ -1080,6 +1081,9 @@ func runDaemon(ctx context.Context, d daemonDeps) int {
 		}
 		d.Notify.tick(d.Cache.State, d.Sink, routeDrift, now)
 		notifyErrs := d.Notify.Errors()
+		if ld, ok := srv.LastDrift(); ok && d.Sink != nil {
+			d.Sink.setLastDrift(ld.Method, ld.Path, ld.Account, ld.At)
+		}
 		if d.HomeLogin != nil && d.Sink != nil {
 			d.Sink.setHomeLoginRefused(d.HomeLogin.refusedSince())
 		}
@@ -1910,6 +1914,10 @@ func (c *chooser) ChooseGuarded(ctx context.Context, d router.Decision, bodyID s
 		}
 		return "", "", false, false, c.refuse(pool, ch.Refused)
 	}
+	if ch.LateToken {
+		// F302: a refusal of this request is its slow token's, not drift.
+		proxy.MarkLateToken(ctx)
+	}
 	c.notify.beginChoose(ch.Account)
 	// requests counts account choices, not client requests: a 429 retry
 	// chooses again, so one request can count twice.
@@ -2300,6 +2308,11 @@ func (c *chooser) RefreshRejected(ctx context.Context, account, rejected string)
 	a, ok := findExact(&st, account)
 	if !ok {
 		return "", false
+	}
+	if c.tm.Refreshing(a.Dir) {
+		// F302: the request waits on a refresh already running; a refusal
+		// that outlives it is the slow refresh's, not drift.
+		proxy.MarkLateToken(ctx)
 	}
 	return c.tm.ForceRefreshFrom(ctx, a.Dir, rejected)
 }

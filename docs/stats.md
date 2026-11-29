@@ -65,15 +65,15 @@ Usage 2026-06-01 to 2026-11-26     tokens  $ (API)    share
   claude-sonnet-5-5                98.1M   $196.30    10%
   unknown account (history, Home)  240.0M  $512.00
 
-Accounts           plan   price  $ value    value/price  avg 7d peak  $ per 1% (7d)  $ per 1% of a Pro
-  B                ultra  $200   $1,000.70  0.86x        78%          $3.27          $0.16
-  C                max5x  $100   $372.00    0.64x        91%          $0.82          $0.16
-  A (remote only)  team   -      -          -            -            -              -
+Accounts           plan   price  $ value    value/price  avg 7d peak  avg unused  $ unused  $ per 1% (7d)  $ per 1% of a Pro
+  B                ultra  $200   $1,000.70  0.86x        78%          22%         $40.94    $3.27          $0.16
+  C                max5x  $100   $372.00    0.64x        91%          9%          $8.28     $0.82          $0.16
+  A (remote only)  team   -      -          -            -            -           -         -              -
   B  weekly peak %: 71 80 82 78
   C  weekly peak %: 91 88 94 91
 
 Verdicts
-  B  Keep. Weekly peak averaged 78% over 4 windows, limited in 0; peak demand 15.6 of 20 units.
+  B  Keep. Weekly peak averaged 78% over 4 windows, limited in 0; peak demand 15.6 of 20 units. On average 22% of each week's credit went unused ($40.94 over 4 windows).
   C  Consider upgrade to ultra. ...
   overall  You pay $300/mo for 25 units; ...
 
@@ -115,6 +115,17 @@ Note: Units are chottag's capacity model, ...
 - **avg 7d peak** is the average, over the last N complete 7-day windows
   (`--weeks`, default 4), of the highest 7-day utilization chottag saw in each
   window, 0-100%.
+- **avg unused** is what each of those windows left on the table at its
+  reset, 100% minus its peak, averaged: the credit you paid for and did not
+  use. **$ unused** is that share of a week of the plan price (the monthly
+  price × 7 / 30.4375), summed over the windows; `-` without a price.
+  `--json` has both per window (`unusedPct`, `unusedUSD`) and per account
+  (`avgUnusedPct`, `unusedUSD`). A week in which an account was never used
+  reports no reset time, so chottag places it on the account's 7-day grid and
+  counts it as 0% used (`inferred` in `--json`), but only when it has a
+  utilization sample from inside that week, which shows the daemon was
+  watching. A gap with no sample at all, such as a week the daemon was not
+  running, is not counted.
 - **$ per 1% (7d)** is the account's API dollars in a window divided by that
   window's peak percent, averaged over windows. Windows with a peak under 10%
   are left out as noise. It is a check on chottag's capacity model: an Ultra
@@ -123,7 +134,8 @@ Note: Units are chottag's capacity model, ...
   tiers compare: if chottag's capacity model is right, every account lands near
   the same number (`usdPerUnitPct` in `--json`).
 - **weekly peak %** lists each account's weekly peaks, oldest first, for the
-  last N windows. A 7-day window is the account's reset time; resets less than
+  last N windows. An account with a single window has no such line: its one
+  peak is its avg 7d peak. A 7-day window is the account's reset time; resets less than
   two hours apart (the response headers and the usage poll can differ by a
   second) are one window.
 

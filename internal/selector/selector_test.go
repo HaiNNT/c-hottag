@@ -419,3 +419,74 @@ func TestChooseNamedRefusesARotationOffAccountOutsideDefaultOnly(t *testing.T) {
 		t.Fatalf("unknown: %v", why)
 	}
 }
+
+// fakeInFlight is fakeAwaiter plus the in-flight probe (F302).
+type fakeInFlight struct {
+	*fakeAwaiter
+	inFlight bool
+	status   creds.TokenState
+}
+
+func (f *fakeInFlight) Refreshing(string) bool { return f.inFlight }
+
+func (f *fakeInFlight) Await(ctx context.Context, dir string) (string, creds.Status, bool) {
+	tok, st, ok := f.fakeAwaiter.Await(ctx, dir)
+	if ok && f.status != "" {
+		st.State = f.status
+	}
+	return tok, st, ok
+}
+
+func awaitDeadlineFor(t *testing.T, f *fakeInFlight, cfg selector.Config) (time.Duration, selector.Choice) {
+	t.Helper()
+	cfg.State = func() (store.State, error) { return testState(), nil }
+	cfg.Tokens = f
+	cfg.Owners = fakeOwners{}
+	s := selector.New(cfg)
+	before := time.Now()
+	got := s.Choose(context.Background(), router.Decision{Class: router.Remote}, "")
+	calls := f.callsSnapshot()
+	if len(calls) != 1 || calls[0].method != "Await" || !calls[0].hasDL {
+		t.Fatalf("calls = %+v, want one Await with a deadline", calls)
+	}
+	return calls[0].deadline.Sub(before), got
+}
+
+// F302: a refresh already in flight is waited for up to the longer in-flight
+// ceiling, so a slow wake refresh is not cut off at the short wait.
+func TestAwaitWaitsLongerWhenARefreshIsInFlight(t *testing.T) {
+	f := &fakeInFlight{fakeAwaiter: &fakeAwaiter{fakeTokens: fakeTokens{"/slots/C": "tok-C"}, awaitOK: true}, inFlight: true}
+	d, got := awaitDeadlineFor(t, f, selector.Config{AwaitTimeout: time.Second, InFlightAwaitTimeout: time.Minute})
+	if d < 50*time.Second || d > time.Minute+time.Second {
+		t.Fatalf("deadline in %v, want ~1m (the in-flight ceiling)", d)
+	}
+	if !got.LateToken {
+		t.Fatalf("choice = %+v, want LateToken after waiting on an in-flight refresh", got)
+	}
+}
+
+func TestAwaitKeepsTheShortWaitWhenNothingIsInFlight(t *testing.T) {
+	f := &fakeInFlight{fakeAwaiter: &fakeAwaiter{fakeTokens: fakeTokens{"/slots/C": "tok-C"}, awaitOK: true}}
+	d, got := awaitDeadlineFor(t, f, selector.Config{AwaitTimeout: time.Second, InFlightAwaitTimeout: time.Minute})
+	if d > 2*time.Second {
+		t.Fatalf("deadline in %v, want ~1s (the short wait)", d)
+	}
+	if got.LateToken {
+		t.Fatalf("choice = %+v, a fresh token is not late", got)
+	}
+}
+
+func TestDefaultInFlightAwaitIs30Seconds(t *testing.T) {
+	if selector.DefaultInFlightAwaitTimeout != 30*time.Second {
+		t.Fatalf("DefaultInFlightAwaitTimeout = %v, want 30s", selector.DefaultInFlightAwaitTimeout)
+	}
+}
+
+// A token that is still only expiring when it is handed out is late too.
+func TestExpiringTokenIsLate(t *testing.T) {
+	f := &fakeInFlight{fakeAwaiter: &fakeAwaiter{fakeTokens: fakeTokens{"/slots/C": "tok-C"}, awaitOK: true}, status: creds.StateExpiring}
+	_, got := awaitDeadlineFor(t, f, selector.Config{})
+	if !got.LateToken {
+		t.Fatalf("choice = %+v, want LateToken for an expiring token", got)
+	}
+}

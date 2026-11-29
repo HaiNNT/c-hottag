@@ -38,8 +38,8 @@ svg{max-width:100%;height:auto}svg text{fill:var(--fg);font-size:11px}svg .ax{st
 <div class="legend">{{range .LineLegend}}<span><i class="sw {{.Class}}"></i>{{.Name}}</span>{{end}}</div>
 <h2>Accounts</h2>
 <table>
-<tr><th>Account</th><th>Tier</th><th class="n">Units</th><th class="n">Price</th><th class="n">Tokens</th><th class="n">Cost</th><th class="n">Value</th><th class="n">Avg peak</th></tr>
-{{range .Rows}}<tr><td>{{.Name}}{{if .From}} <span class="mut">since {{.From}}</span>{{end}}</td><td>{{.Tier}}</td><td class="n">{{.Units}}</td><td class="n">{{.Price}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td><td class="n">{{.Value}}</td><td class="n">{{.AvgPeak}}</td></tr>
+<tr><th>Account</th><th>Tier</th><th class="n">Units</th><th class="n">Price</th><th class="n">Tokens</th><th class="n">Cost</th><th class="n">Value</th><th class="n">Avg peak</th><th class="n">Avg unused</th><th class="n">$ unused</th></tr>
+{{range .Rows}}<tr><td>{{.Name}}{{if .From}} <span class="mut">since {{.From}}</span>{{end}}</td><td>{{.Tier}}</td><td class="n">{{.Units}}</td><td class="n">{{.Price}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td><td class="n">{{.Value}}</td><td class="n">{{.AvgPeak}}</td><td class="n">{{.Unused}}</td><td class="n">{{.UnusedUSD}}</td></tr>
 {{end}}</table>
 <h2>Verdicts</h2>
 {{if .Overall.Text}}<p><b>Overall ({{.Overall.Kind}}):</b> {{.Overall.Text}}</p>{{end}}

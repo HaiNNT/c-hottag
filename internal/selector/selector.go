@@ -32,6 +32,19 @@ type Awaiter interface {
 // for a remote- or owner-routed request when Config.AwaitTimeout is unset.
 const DefaultAwaitTimeout = 15 * time.Second
 
+// DefaultInFlightAwaitTimeout is the longer ceiling for the same wait when a
+// refresh for the account is already running (F302): a refresh after a wake
+// from sleep can take over 16 s, and giving up at 15 s refused a request that
+// the renewed token would have served.
+const DefaultInFlightAwaitTimeout = 30 * time.Second
+
+// InFlight is the optional probe Choose uses to tell a refresh already
+// running (wait up to InFlightAwaitTimeout) from none (the short wait).
+// *tokens.Manager implements it.
+type InFlight interface {
+	Refreshing(slotDir string) bool
+}
+
 type Owners interface {
 	Lookup(kind router.Kind, id string) (string, bool)
 }
@@ -64,7 +77,10 @@ type Config struct {
 	// AwaitTimeout bounds a remote- or owner-routed request's wait on an
 	// in-flight refresh (see Awaiter). 0 means DefaultAwaitTimeout.
 	AwaitTimeout time.Duration
-	OnEvent      func(Event) // nil = ignore
+	// InFlightAwaitTimeout is that wait when a refresh for the account is
+	// already in flight (see InFlight). 0 means DefaultInFlightAwaitTimeout.
+	InFlightAwaitTimeout time.Duration
+	OnEvent              func(Event) // nil = ignore
 }
 
 type Selector struct{ cfg Config }
@@ -91,6 +107,10 @@ type Choice struct {
 	// StateErr reports that state.json could not be read: the caller, which
 	// may know that several pools exist, decides whether to refuse.
 	StateErr bool
+	// LateToken says the token came late (F302): a refresh was in flight when
+	// the request asked for it, or the token is only expiring. A refusal of
+	// such a request is the token's, not a route change.
+	LateToken bool
 }
 
 // Role values for Choice.Role. RoleOwner is exported so a caller outside
@@ -199,7 +219,7 @@ func (s *Selector) choose(ctx context.Context, d router.Decision, bodyID, pool s
 		s.emit(Event{Kind: "passthrough", Account: name, Detail: "rotation off"})
 		return deny("rotation off")
 	}
-	tok, status, ok := s.token(ctx, acct.Dir, role)
+	tok, status, ok, late := s.token(ctx, acct.Dir, role)
 	if !ok {
 		never := role == RoleRemote || role == RoleOwner
 		s.emit(Event{Kind: "passthrough", Account: acct.Name, Status: status, Role: role, Refused: never || guarded})
@@ -210,33 +230,55 @@ func (s *Selector) choose(ctx context.Context, d router.Decision, bodyID, pool s
 		}
 		return deny("no usable token")
 	}
-	return Choice{Account: acct.Name, Token: tok, Role: role}
+	return Choice{Account: acct.Name, Token: tok, Role: role, LateToken: late || status.State == creds.StateExpiring}
 }
 
 // token is Choose's token lookup: Token for a serving-class request, or
 // Await — bounded by AwaitTimeout — for a remote or owner role, when
 // Config.Tokens implements Awaiter. See Choose's own doc comment for why
 // (F166).
-func (s *Selector) token(ctx context.Context, slotDir, role string) (string, creds.Status, bool) {
+// late reports that a refresh was already in flight when it was asked.
+func (s *Selector) token(ctx context.Context, slotDir, role string) (tok string, st creds.Status, ok, late bool) {
 	if role != RoleRemote && role != RoleOwner {
-		return s.cfg.Tokens.Token(ctx, slotDir)
+		tok, st, ok = s.cfg.Tokens.Token(ctx, slotDir)
+		return tok, st, ok, false
 	}
-	return s.awaitToken(ctx, slotDir)
+	return s.awaitTokenLate(ctx, slotDir)
 }
 
 // awaitToken is the bounded wait on an in-flight (or forced) refresh.
 func (s *Selector) awaitToken(ctx context.Context, slotDir string) (string, creds.Status, bool) {
-	aw, ok := s.cfg.Tokens.(Awaiter)
-	if !ok {
-		return s.cfg.Tokens.Token(ctx, slotDir)
+	tok, st, ok, _ := s.awaitTokenLate(ctx, slotDir)
+	return tok, st, ok
+}
+
+// awaitTokenLate is awaitToken that also reports whether a refresh was in
+// flight when the wait began. That wait is bounded by InFlightAwaitTimeout
+// (F302); with none in flight it is AwaitTimeout.
+func (s *Selector) awaitTokenLate(ctx context.Context, slotDir string) (tok string, st creds.Status, ok, late bool) {
+	aw, isAw := s.cfg.Tokens.(Awaiter)
+	if !isAw {
+		tok, st, ok = s.cfg.Tokens.Token(ctx, slotDir)
+		return tok, st, ok, false
 	}
 	timeout := s.cfg.AwaitTimeout
 	if timeout == 0 {
 		timeout = DefaultAwaitTimeout
 	}
+	if f, isF := s.cfg.Tokens.(InFlight); isF && f.Refreshing(slotDir) {
+		late = true
+		timeout = s.cfg.InFlightAwaitTimeout
+		if timeout == 0 {
+			timeout = DefaultInFlightAwaitTimeout
+		}
+		if timeout < s.cfg.AwaitTimeout {
+			timeout = s.cfg.AwaitTimeout
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return aw.Await(ctx, slotDir)
+	tok, st, ok = aw.Await(ctx, slotDir)
+	return tok, st, ok, late
 }
 
 // Why is the typed reason a named account could not answer a request, for the

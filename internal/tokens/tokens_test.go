@@ -1787,3 +1787,27 @@ func TestForceRefreshFromWithNothingInFlightForcesARefresh(t *testing.T) {
 		t.Fatalf("ForceRefreshFrom = %q, %v after %d refreshes", got, ok, f.refreshCount())
 	}
 }
+
+// F302: Refreshing says whether a refresh of the slot is running, so the
+// selector can give it the longer wait.
+func TestRefreshingReportsAnInFlightRefresh(t *testing.T) {
+	now := time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)
+	release := make(chan struct{})
+	f := &fakeSlot{tok: tok(now.Add(-time.Minute))}
+	f.refreshFunc = func(ctx context.Context) error {
+		<-release
+		f.setToken(tok(now.Add(time.Hour)))
+		return nil
+	}
+	m := newManager(f, &now, false)
+	if m.Refreshing(slot) {
+		t.Fatal("Refreshing = true before any refresh")
+	}
+	m.Token(context.Background(), slot) // starts the background refresh
+	waitFor(t, "the refresh attempt to start", func() bool { return f.refreshCount() == 1 })
+	if !m.Refreshing(slot) {
+		t.Fatal("Refreshing = false while a refresh runs")
+	}
+	close(release)
+	waitFor(t, "the refresh to finish", func() bool { return !m.Refreshing(slot) })
+}

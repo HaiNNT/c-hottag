@@ -230,3 +230,37 @@ func TestStartDaemonRefusesToSpawnABinaryNamedClaude(t *testing.T) {
 		t.Errorf("err = %v, want a refusal naming the claude binary", err)
 	}
 }
+
+func TestChainedProxy(t *testing.T) {
+	const own = 47850
+	for _, c := range []struct {
+		name string
+		env  []string
+		want string // variable named, "" for none
+	}{
+		{"prod session creds", []string{"HTTPS_PROXY=http://chottag.default.abc:sekret@127.0.0.1:47821"}, "HTTPS_PROXY"},
+		{"lowercase", []string{"https_proxy=http://chottag:sekret@127.0.0.1:47821"}, "https_proxy"},
+		{"upstream handoff", []string{"CHOTTAG_UPSTREAM_PROXY=http://127.0.0.1:47821"}, "CHOTTAG_UPSTREAM_PROXY"},
+		{"own address with creds", []string{"HTTPS_PROXY=http://chottag:sekret@127.0.0.1:47850"}, ""},
+		{"corporate proxy", []string{"HTTPS_PROXY=http://corp:8080"}, ""},
+		{"unset", nil, ""},
+	} {
+		name, val := ChainedProxy(c.env, own)
+		if name != c.want || (c.want != "" && val == "") {
+			t.Errorf("%s: ChainedProxy = %q, %q; want %q", c.name, name, val, c.want)
+		}
+	}
+}
+
+func TestStartDaemonRefusesAChainedProxyWithoutSpawning(t *testing.T) {
+	port := closedPort(t)
+	restore := swapSpawn(func(exe, home, upstream string) error {
+		t.Errorf("spawned a daemon with upstream %q", upstream)
+		return nil
+	})
+	defer restore()
+	confirmed, _, err := StartDaemon(t.TempDir(), port, []string{"HTTPS_PROXY=http://chottag:sekret@127.0.0.1:47821"})
+	if confirmed || err == nil || !strings.Contains(err.Error(), "HTTPS_PROXY") || strings.Contains(err.Error(), "sekret") {
+		t.Fatalf("StartDaemon = %v, %v; want a refusal naming HTTPS_PROXY, no secret", confirmed, err)
+	}
+}

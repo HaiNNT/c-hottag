@@ -44,9 +44,10 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# Resolve the script's own directory before cd: $0 may be relative.
+script_dir=$(cd "$(dirname "$0")" && pwd)
 repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git work tree"
 cd "$repo_root"
-script_dir=$(cd "$(dirname "$0")" && pwd)
 
 if [ -z "$version" ]; then
 	version=$("$script_dir/detect" | sed -n 's/^claude_version: //p')

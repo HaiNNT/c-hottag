@@ -425,9 +425,10 @@ account, or as the object's owner. This covers publishing an artifact (the
 Artifact tool's `/api/artifacts` server as well as `/api/frame`) and Claude
 Pages / Claude Docs (`/v1/pages`), so a publish never splits across two
 organizations. If that account has no usable token,
-chottag first waits up to 15 seconds for a refresh (and, if the account is
-backing off from a failed one, tries one more, at most once a minute per
-account), then answers the request itself with a 503 (`chottag: account A
+chottag first waits up to 15 seconds for a refresh (up to 30 seconds when a
+refresh for that account is already running, such as one after a wake from
+sleep; and, if the account is backing off from a failed one, tries one more, at
+most once a minute per account), then answers the request itself with a 503 (`chottag: account A
 (remote) has no usable login right now; run: chottag login A`). An ordinary
 HTTP request is retried by Claude Code after a 503; a long poll or a client
 with a shorter timeout may give up first. The same holds when `state.json`

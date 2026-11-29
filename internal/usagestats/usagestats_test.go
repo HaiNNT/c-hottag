@@ -1,6 +1,7 @@
 package usagestats
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -286,7 +287,9 @@ func TestNoVerdictForRemoteOrUnknownTier(t *testing.T) {
 	} {
 		r := build([]AccountInfo{a}, peaks("A", a.Tier, 50, 50, 50, 50))
 		v := findVerdict(t, r, "A")
-		if v.Kind != "none" || !strings.Contains(v.Text, "chottag plan") {
+		// R206: a rotation-off account's tier or price cannot bring it into
+		// the fleet math, so its verdict does not send the user to plan.
+		if v.Kind != "none" || strings.Contains(v.Text, "chottag plan") == !a.Rotates {
 			t.Errorf("%+v: verdict = %+v", a, v)
 		}
 		if len(r.Accounts[0].Weeks) != 0 || r.Accounts[0].ValueRatio != nil {
@@ -415,6 +418,17 @@ func TestOverallNotesListPricesWithOverride(t *testing.T) {
 	r = build([]AccountInfo{rot("B", "max5x")}, peaks("B", "max5x", 50, 50, 50, 50))
 	if strings.Contains(r.Overall.Text, "list prices") {
 		t.Errorf("text = %q", r.Overall.Text)
+	}
+}
+
+func TestOverallInsufficientAgreesInNumber(t *testing.T) {
+	r := build([]AccountInfo{rot("B", "max5x")}, peaks("B", "max5x", 50))
+	if !strings.Contains(r.Overall.Text, ": B has fewer than 4") {
+		t.Errorf("one account: %q", r.Overall.Text)
+	}
+	r = build([]AccountInfo{rot("B", "max5x"), rot("C", "max5x")}, peaks("B", "max5x", 50), peaks("C", "max5x", 50))
+	if !strings.Contains(r.Overall.Text, ": B, C have fewer than 4") {
+		t.Errorf("two accounts: %q", r.Overall.Text)
 	}
 }
 
@@ -557,5 +571,97 @@ func TestValueRatioCountsAtLeastOneDay(t *testing.T) {
 	want := row.Tok.USD / (100 * 1 / daysPerMonth)
 	if !near(*row.ValueRatio, want) {
 		t.Errorf("ratio = %v, want %v (one-day floor)", *row.ValueRatio, want)
+	}
+}
+
+// R207: each window says how much of its credit went unused, and what that
+// share of the plan price was.
+func TestWeekUnusedShareAndDollars(t *testing.T) {
+	r := build([]AccountInfo{rot("B", "max20x")}, peaks("B", "max20x", 30, 60))
+	row := r.Accounts[0]
+	if len(row.Weeks) != 2 {
+		t.Fatalf("weeks = %+v", row.Weeks)
+	}
+	perWeek := 200 * 7 / daysPerMonth
+	w := row.Weeks[0]
+	if !near(w.UnusedPct, 70) || w.UnusedUSD == nil || !near(*w.UnusedUSD, perWeek*0.7) {
+		t.Errorf("week 0 = %+v", w)
+	}
+	if row.AvgUnusedPct == nil || !near(*row.AvgUnusedPct, 55) {
+		t.Errorf("avgUnusedPct = %v", row.AvgUnusedPct)
+	}
+	if row.UnusedUSD == nil || !near(*row.UnusedUSD, perWeek*1.1) {
+		t.Errorf("unusedUSD = %v", row.UnusedUSD)
+	}
+}
+
+func TestWeekUnusedNoPriceNoDollars(t *testing.T) {
+	r := build([]AccountInfo{{Name: "B", Tier: "max5x", Price: 0, PriceSet: true, Rotates: true}}, peaks("B", "max5x", 120))
+	w := r.Accounts[0].Weeks[0]
+	if w.UnusedPct != 0 || w.UnusedUSD != nil || r.Accounts[0].UnusedUSD != nil {
+		t.Errorf("week = %+v, row unusedUSD = %v", w, r.Accounts[0].UnusedUSD)
+	}
+}
+
+func idle(acct string, at time.Time) usagelog.Snapshot {
+	return usagelog.Snapshot{T: at, Acct: acct, Tier: "max5x", P7: fp(0)}
+}
+
+// R207: a week the daemon watched but in which the account was never used
+// reports no reset time; it counts as a window with nothing used.
+func TestIdleWatchedWeekIsAZeroWindow(t *testing.T) {
+	day := 24 * time.Hour
+	used := func(at time.Time, p float64) []usagelog.Snapshot {
+		return []usagelog.Snapshot{{T: at.Add(-time.Hour), Acct: "B", Tier: "max5x", P7: fp(p), R7: at.Unix()}}
+	}
+	end3 := reset0.AddDate(0, 0, 21)
+	snaps := append(used(reset0, 50), idle("B", reset0.Add(3*day)), idle("B", reset0.Add(10*day)))
+	snaps = append(snaps, used(end3, 40)...)
+	r := build([]AccountInfo{rot("B", "max5x")}, snaps)
+	ws := r.Accounts[0].Weeks
+	var got []string
+	for _, w := range ws {
+		got = append(got, fmt.Sprintf("%s:%.0f:%v", w.Reset.UTC().Format("01-02"), w.PeakPct, w.Inferred))
+	}
+	if want := "11-02:50:false 11-09:0:true 11-16:0:true 11-23:40:false"; strings.Join(got, " ") != want {
+		t.Errorf("weeks = %s, want %s", strings.Join(got, " "), want)
+	}
+	if v := findVerdict(t, r, "B"); v.Kind == "insufficient" {
+		t.Errorf("4 windows should be enough: %+v", v)
+	}
+}
+
+func TestUnwatchedGapIsNotAWindow(t *testing.T) {
+	snaps := []usagelog.Snapshot{
+		{T: reset0.Add(-time.Hour), Acct: "B", P7: fp(50), R7: reset0.Unix()},
+		{T: reset0.AddDate(0, 0, 21).Add(-time.Hour), Acct: "B", P7: fp(40), R7: reset0.AddDate(0, 0, 21).Unix()},
+	}
+	if ws := build([]AccountInfo{rot("B", "max5x")}, snaps).Accounts[0].Weeks; len(ws) != 2 {
+		t.Errorf("weeks = %+v", ws)
+	}
+}
+
+func TestIdleWeekAfterTheLastResetCounts(t *testing.T) {
+	end1 := reset0.AddDate(0, 0, 7) // 11-09
+	snaps := []usagelog.Snapshot{
+		{T: end1.Add(-time.Hour), Acct: "B", P7: fp(20), R7: end1.Unix()},
+		idle("B", end1.AddDate(0, 0, 9)),  // in the window ending 11-23
+		idle("B", end1.AddDate(0, 0, 16)), // in the window ending 11-30: not complete on 11-26
+	}
+	ws := build([]AccountInfo{rot("B", "max5x")}, snaps).Accounts[0].Weeks
+	if len(ws) != 2 || !ws[1].Inferred || !ws[1].Reset.Equal(end1.AddDate(0, 0, 14)) {
+		t.Errorf("weeks = %+v", ws)
+	}
+}
+
+func TestVerdictsNameTheUnusedShare(t *testing.T) {
+	r := build([]AccountInfo{rot("B", "max20x")}, peaks("B", "max20x", 20, 20, 20, 20))
+	v := findVerdict(t, r, "B")
+	if v.Kind != "downgrade" || !strings.Contains(v.Text, "80% of each week's credit went unused ($") || !near(v.Basis["avgUnusedPct"], 80) {
+		t.Errorf("verdict = %+v", v)
+	}
+	r = build([]AccountInfo{rot("C", "max5x")}, peaks("C", "max5x", 92, 95, 88, 96))
+	if v := findVerdict(t, r, "C"); strings.Contains(v.Text, "unused") {
+		t.Errorf("an upgrade names no unused share: %+v", v)
 	}
 }

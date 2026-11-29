@@ -24,7 +24,7 @@ type legendItem struct {
 }
 
 type htmlRow struct {
-	Name, From, Tier, Units, Price, Tokens, Cost, Value, AvgPeak string
+	Name, From, Tier, Units, Price, Tokens, Cost, Value, AvgPeak, Unused, UnusedUSD string
 }
 
 type htmlView struct {
@@ -108,6 +108,7 @@ func RenderHTML(w io.Writer, r Report) error {
 			Name: a.Name, From: from, Tier: displayTier(a.Tier), Units: fmt.Sprintf("%g", a.Units),
 			Price: fmtPtr(a.Price, "$%.0f"), Tokens: fmt.Sprint(a.Tok.Total), Cost: fmtCost(a.Tok),
 			Value: fmtPtr(a.ValueRatio, "%.2f"), AvgPeak: fmtPtr(a.AvgPeak, "%.0f%%"),
+			Unused: fmtPtr(a.AvgUnusedPct, "%.0f%%"), UnusedUSD: fmtPtr(a.UnusedUSD, "$%.2f"),
 		})
 	}
 	v.Best, v.Worst = dash, dash
